@@ -21,7 +21,6 @@ struct ReaderView: View {
     @State private var editingTitle = false
     @State private var newTitle = ""
     @State private var bookmarkedOnly = false
-    @State private var duplicateDraft: Entry?
     @State private var pendingDelete: UUID?
     private var accent: Color {
         switch store.conversation(cid)?.theme {
@@ -111,14 +110,9 @@ struct ReaderView: View {
                     }
                 }
                 .sheet(item: $draft, onDismiss: { insertionAfter = nil }) { entry in
-                    EntryEditor(entry: entry, me: c.me, partner: c.partner) { edited in
-                        let existing = s.entries.contains { $0.id == edited.id }
-                        if !existing && s.entries.contains(where: { $0.text == edited.text && $0.speaker == edited.speaker && $0.kind == edited.kind }) {
-                            duplicateDraft = edited
-                            return false
-                        }
-                        return commit(edited)
-                    }
+                    EntryEditor(entry: entry, me: c.me, partner: c.partner, isDuplicate: { edited in
+                        !s.entries.contains { $0.id == edited.id } && s.entries.contains { $0.text == edited.text && $0.speaker == edited.speaker && $0.kind == edited.kind }
+                    }, save: { edited in commit(edited) })
                 }
                 .alert("Rename story", isPresented: $editingTitle) {
                     TextField("Title", text: $newTitle)
@@ -185,8 +179,10 @@ struct EntryEditor: View {
     @State var entry: Entry
     var me: String
     var partner: String
+    var isDuplicate: (Entry) -> Bool
     var save: (Entry) -> Bool
     @State private var failed = false
+    @State private var duplicateWarning = false
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
@@ -195,12 +191,17 @@ struct EntryEditor: View {
                 Button("Paste from clipboard", systemImage: "doc.on.clipboard") { if let text = UIPasteboard.general.string { entry.text += text } }
                 TextEditor(text: $entry.text).font(.body).padding(6).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                 Text("\(entry.text.split(whereSeparator: { $0.isWhitespace }).count) words").font(.caption).foregroundStyle(.secondary)
-                if failed { Text("Message was not saved. It may duplicate an existing message, or storage is unavailable. Your draft is still here.").font(.caption).foregroundStyle(.orange) }
+                if failed { Text("Message was not saved. Your draft is still here.").font(.caption).foregroundStyle(.orange) }
             }.padding().navigationTitle("Message").navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Save") { if save(entry) { dismiss() } else { failed = true } }.disabled(entry.text.isEmpty) }
+                    ToolbarItem(placement: .confirmationAction) { Button("Save") { if isDuplicate(entry) { duplicateWarning = true } else { finishSave() } }.disabled(entry.text.isEmpty) }
                 }
+            .alert("Possible duplicate", isPresented: $duplicateWarning) {
+                Button("Save anyway") { finishSave() }
+                Button("Keep editing", role: .cancel) {}
+            } message: { Text("A matching message already exists in this story.") }
         }
     }
+    func finishSave() { if save(entry) { dismiss() } else { failed = true } }
 }
